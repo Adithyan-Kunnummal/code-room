@@ -1,35 +1,34 @@
-'use client'
-
 import { Send } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ChatMessageItem } from './ChatMessage'
-import { useChatScroll } from '../../hooks/UseChatScroll'
-import {
-  useRealtimeChat,
-  type ChatMessage,
-} from '../../hooks/UseRealtimeChat'
+import { cn } from '../../lib/cn'
+import { mergeMessages, type ChatMessage } from '../../lib/chat'
+import { useChatScroll } from '../../hooks/useChatScroll'
+import { useRealtimeChat } from '../../hooks/useRealtimeChat'
 
 interface RealtimeChatProps {
   roomName: string
-  username: string
+  user: { id: string; name: string }
   onMessage?: (messages: ChatMessage[]) => void
   messages?: ChatMessage[]
 }
 
+const NO_MESSAGES: ChatMessage[] = []
+
 /**
  * Realtime chat component
  * @param roomName - The name of the room to join. Each room is a unique chat.
- * @param username - The username of the user
+ * @param user - The current user's id and display name
  * @param onMessage - The callback function to handle the messages. Useful if you want to store the messages in a database.
  * @param messages - The messages to display in the chat. Useful if you want to display messages from a database.
  * @returns The chat component
  */
 export const RealtimeChat = ({
   roomName,
-  username,
+  user,
   onMessage,
-  messages: initialMessages = [],
+  messages: initialMessages = NO_MESSAGES,
 }: RealtimeChatProps) => {
   const { containerRef, scrollToBottom } = useChatScroll()
 
@@ -39,22 +38,14 @@ export const RealtimeChat = ({
     isConnected,
   } = useRealtimeChat({
     roomName,
-    username,
+    user,
   })
   const [newMessage, setNewMessage] = useState('')
 
-  // Merge realtime messages with initial messages
-  const allMessages = useMemo(() => {
-    const mergedMessages = [...initialMessages, ...realtimeMessages]
-    // Remove duplicates based on message id
-    const uniqueMessages = mergedMessages.filter(
-      (message, index, self) => index === self.findIndex((m) => m.id === message.id)
-    )
-    // Sort by creation date
-    const sortedMessages = uniqueMessages.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-
-    return sortedMessages
-  }, [initialMessages, realtimeMessages])
+  const allMessages = useMemo(
+    () => mergeMessages(initialMessages, realtimeMessages),
+    [initialMessages, realtimeMessages]
+  )
 
   useEffect(() => {
     if (onMessage) {
@@ -78,52 +69,52 @@ export const RealtimeChat = ({
     [newMessage, isConnected, sendMessage]
   )
 
+  const canSend = isConnected && !!newMessage.trim()
+
   return (
-    <div className="flex flex-col h-full w-full bg-background text-foreground antialiased">
+    <div className="flex flex-col h-full w-full text-white antialiased min-h-0">
       {/* Messages */}
-      <div ref={containerRef} className="chat flex-1 overflow-y-auto p-4 space-y-4">
+      <div ref={containerRef} className="scroll-themed flex-1 overflow-y-auto p-4 min-h-0">
         {allMessages.length === 0 ? (
-          <div className="text-center text-sm text-muted-foreground">
+          <div className="text-center text-sm text-muted">
             No messages yet. Start the conversation!
           </div>
         ) : null}
         <div className="space-y-1">
           {allMessages.map((message, index) => {
             const prevMessage = index > 0 ? allMessages[index - 1] : null
-            const showHeader = !prevMessage || prevMessage.user.name !== message.user.name
+            const showHeader = !prevMessage || prevMessage.user.id !== message.user.id
 
             return (
-              <div
+              <ChatMessageItem
                 key={message.id}
-                className="animate-in fade-in slide-in-from-bottom-4 duration-300"
-              >
-                <ChatMessageItem
-                  message={message}
-                  isOwnMessage={message.user.name === username}
-                  showHeader={showHeader}
-                />
-              </div>
+                message={message}
+                isOwnMessage={message.user.id === user.id}
+                showHeader={showHeader}
+              />
             )
           })}
         </div>
       </div>
 
-      <form onSubmit={handleSendMessage} className="flex w-full gap-2 border-t border-r border-l border-b p-4">
+      <form onSubmit={handleSendMessage} className="flex w-full items-center gap-2 border-t border-accent p-3">
         <input
-          className={
-            'text-white rounded-full bg-black text-sm transition-all duration-300 focus:outline-none'+
-            isConnected && newMessage.trim() ? 'w-[calc(100%-36px)]' : 'w-full'}
+          className={cn(
+            'text-white rounded-full bg-black text-sm px-4 py-2 transition-all duration-300 focus:outline-none focus:ring-1 focus:ring-muted disabled:opacity-50',
+            canSend ? 'w-[calc(100%-44px)]' : 'w-full'
+          )}
           type="text"
           value={newMessage}
           onChange={(e) => setNewMessage(e.target.value)}
-          placeholder="Type a message..."
+          placeholder={isConnected ? 'Type a message...' : 'Connecting to chat...'}
+          aria-label="Chat message"
           disabled={!isConnected}
         />
-        {isConnected && newMessage.trim() && (
+        {canSend && (
           <button
-            className="text-white aspect-square rounded-full animate-in fade-in slide-in-from-right-4 duration-300"
+            className="text-white aspect-square rounded-full bg-accent hover:bg-accent-hover p-2"
             type="submit"
-            disabled={!isConnected}
+            aria-label="Send message"
           >
             <Send className="size-4" />
           </button>

@@ -1,11 +1,13 @@
+import type { OnlineUser } from '../../hooks/useCollabEditor'
+
 interface EditorFooterProps {
-    users: string[]
+    users: OnlineUser[]
 }
 
 export default function EditorFooter({ users }: EditorFooterProps) {
 
     return (
-        <footer className="h-14 border-t border-[#40513B] bg-[#30312F] px-6 flex items-center justify-between">
+        <footer className="min-h-14 border-t border-accent bg-surface px-6 py-2 flex items-center justify-between gap-4">
 
             <div className="flex gap-2 flex-wrap">
 
@@ -16,17 +18,19 @@ export default function EditorFooter({ users }: EditorFooterProps) {
                 ) : (
                     users.map((u) => (
                         <span
-                            key={u}
-                            className="px-3 py-1 rounded-full bg-[#40513B] text-sm"
+                            key={u.id}
+                            className="px-3 py-1 rounded-full bg-accent text-sm flex items-center gap-2"
                         >
-                            {u}
+                            <span className="size-2 rounded-full" style={{ backgroundColor: u.color }} />
+                            {u.name}
+                            {u.tabs > 1 && <span className="text-muted text-xs">{u.tabs} tabs</span>}
                         </span>
                     ))
                 )}
 
             </div>
 
-            <span className="text-[#8A9B8C] text-sm">
+            <span className="text-muted text-sm shrink-0">
                 {users.length} online
             </span>
 
