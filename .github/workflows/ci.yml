@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    env:
+      # Placeholders so modules that read env at import time can load in tests/build
+      VITE_SUPABASE_URL: http://127.0.0.1:54321
+      VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run lint -- --max-warnings 0
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx vite build
+
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  e2e:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [client, server]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start Supabase
+        run: |
+          supabase start
+          supabase status -o env > supabase.env
+          cat supabase.env | sed 's/=.*/=***/'
+
+      - name: Start Piston with Node 20.11.1
+        run: |
+          docker run -d --privileged --name piston -p 2000:2000 ghcr.io/engineer-man/piston
+          for i in $(seq 1 30); do curl -sf localhost:2000/api/v2/runtimes && break; sleep 2; done
+          curl -sf -X POST localhost:2000/api/v2/packages -H 'content-type: application/json' \
+            -d '{"language":"node","version":"20.11.1"}'
+
+      - name: Configure env
+        run: |
+          set -a; source supabase.env; set +a
+          PUBLISHABLE="${PUBLISHABLE_KEY:-$ANON_KEY}"
+          SECRET="${SECRET_KEY:-$SERVICE_ROLE_KEY}"
+          cat > server/.env <<EOF
+          SUPABASE_URL=$API_URL
+          SUPABASE_SECRET_KEY=$SECRET
+          PISTON_URL=http://localhost:2000
+          CORS_ORIGINS=http://localhost:5173
+          EOF
+          cat > client/.env.local <<EOF
+          VITE_SUPABASE_URL=$API_URL
+          VITE_SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE
+          VITE_API_URL=http://localhost:3000
+          VITE_COLLAB_URL=ws://localhost:3000/collab
+          EOF
+
+      - name: Start server
+        working-directory: server
+        run: |
+          npm ci
+          npm run build
+          nohup npm start > server.log 2>&1 &
+          for i in $(seq 1 30); do curl -s localhost:3000/health && break; sleep 1; done
+
+      - name: Run Playwright
+        working-directory: client
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            client/test-results
+            server/server.log
