@@ -19,6 +19,7 @@ export interface PistonRequest {
     version: string
     files: { name?: string | undefined; content: string }[]
     stdin: string
+    args: string[]
     run_timeout: number
     compile_timeout: number
     run_memory_limit: number

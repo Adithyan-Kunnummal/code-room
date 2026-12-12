@@ -4,12 +4,10 @@ import { Hocuspocus, type Document, type WebSocketLike } from '@hocuspocus/serve
 import { WebSocketServer, type WebSocket } from 'ws'
 import * as Y from 'yjs'
 import type { Logger } from 'pino'
-import type { VerifyToken } from './auth.ts'
-import type { RoomStore } from './roomStore.ts'
-
-/** Shared type names inside each room's Y.Doc. Must match the client. */
-export const TEXT_KEY = 'codemirror'
-export const META_KEY = 'meta'
+import type { AuthUser, VerifyToken } from './auth.ts'
+import type { RoomRole, RoomStore } from './roomStore.ts'
+import { entryFile, ensureFiles, language, LEGACY_TEXT_KEY, listFiles, META_KEY } from './roomDoc.ts'
+import { findTemplate, templateLanguage } from './templates.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -21,21 +19,51 @@ export interface CollabOptions {
     allowedOrigins: string[]
     debounceMs?: number
     maxDebounceMs?: number
+    /** Minimum time between automatic version snapshots of a room. */
+    versionIntervalMs?: number
+}
+
+interface ConnectionContext {
+    user: AuthUser
+    role: RoomRole
 }
 
 export function snapshotOf(document: Y.Doc) {
+    const entry = entryFile(document)
     return {
         state: Y.encodeStateAsUpdate(document),
-        text: document.getText(TEXT_KEY).toString(),
-        fileName: String(document.getMap(META_KEY).get('fileName') ?? ''),
+        text: entry?.content ?? document.getText(LEGACY_TEXT_KEY).toString(),
+        fileName: entry?.name ?? String(document.getMap(META_KEY).get('fileName') ?? ''),
+        language: language(document),
     }
 }
 
-export function createCollab({ verify, store, logger, allowedOrigins, debounceMs = 2000, maxDebounceMs = 10_000 }: CollabOptions) {
+export function createCollab({
+    verify,
+    store,
+    logger,
+    allowedOrigins,
+    debounceMs = 2000,
+    maxDebounceMs = 10_000,
+    versionIntervalMs = 5 * 60_000,
+}: CollabOptions) {
     const broadcast = (document: Document, message: object) =>
         document.broadcastStateless(JSON.stringify(message))
 
-    const hocuspocus: Hocuspocus = new Hocuspocus({
+    const lastVersionAt = new Map<string, number>()
+
+    async function saveVersion(document: Document, roomId: string, label: string | null, createdBy: string | null) {
+        await store.saveVersion(roomId, {
+            state: Y.encodeStateAsUpdate(document),
+            files: listFiles(document).map(({ name, content }) => ({ name, content })),
+            label,
+            createdBy,
+        })
+        lastVersionAt.set(roomId, Date.now())
+        broadcast(document, { type: 'version-saved', label })
+    }
+
+    const hocuspocus: Hocuspocus<ConnectionContext> = new Hocuspocus<ConnectionContext>({
         quiet: true,
         debounce: debounceMs,
         maxDebounce: maxDebounceMs,
@@ -55,15 +83,20 @@ export function createCollab({ verify, store, logger, allowedOrigins, debounceMs
         async onLoadDocument({ document, documentName }) {
             const room = await store.load(documentName)
             if (!room) throw new Error('Room not found')
-            if (room.state) {
-                Y.applyUpdate(document, room.state)
-            } else if (room.text) {
-                // One-time migration of rooms saved as plain text. The server holds a
-                // single in-memory doc per room, so this runs once per room.
-                document.getText(TEXT_KEY).insert(0, room.text)
-            }
-            const meta = document.getMap(META_KEY)
-            if (!meta.has('fileName') && room.fileName) meta.set('fileName', room.fileName)
+            if (room.state) Y.applyUpdate(document, room.state)
+
+            const template = findTemplate(room.templateId)
+            const tlang = templateLanguage(room.language)
+            const variant = template && tlang ? template.variants[tlang] : undefined
+            // Runs once per room: the server holds a single in-memory doc per room.
+            ensureFiles(document, {
+                fileName: room.fileName,
+                language: room.language,
+                legacyText: room.state ? '' : room.text,
+                ...(variant ? { starterFiles: [{ name: variant.file, content: variant.starter }] } : {}),
+            })
+            if (template) document.getMap(META_KEY).set('template', template.id)
+            lastVersionAt.set(documentName, Date.now())
         },
 
         async onStoreDocument({ document, documentName }) {
@@ -75,29 +108,50 @@ export function createCollab({ verify, store, logger, allowedOrigins, debounceMs
                 broadcast(document, { type: 'save-error' })
                 throw error
             }
+            if (Date.now() - (lastVersionAt.get(documentName) ?? 0) >= versionIntervalMs) {
+                await saveVersion(document, documentName, null, null).catch((error) =>
+                    logger.error({ err: error, roomId: documentName }, 'version snapshot failed')
+                )
+            }
         },
 
-        // Clients send { type: "save" } for Ctrl+S / the Save button.
+        async afterUnloadDocument({ documentName }) {
+            lastVersionAt.delete(documentName)
+        },
+
+        // Client messages: save (Ctrl+S), checkpoint (named version), members-changed (owner changed roles)
         async onStateless({ payload, document, documentName, connection }) {
-            let message: { type?: unknown }
+            let message: { type?: unknown; label?: unknown }
             try {
                 message = JSON.parse(payload)
             } catch {
                 return
             }
-            if (message.type !== 'save' || connection.readOnly) return
-            hocuspocus.storeDocumentHooks(
-                document,
-                {
-                    instance: hocuspocus,
-                    clientsCount: document.getConnectionsCount(),
+            const context = connection.context as ConnectionContext
+            if (message.type === 'save' && !connection.readOnly) {
+                hocuspocus.storeDocumentHooks(
                     document,
-                    documentName,
-                    lastContext: connection.context,
-                    lastTransactionOrigin: null,
-                },
-                true
-            )
+                    {
+                        instance: hocuspocus,
+                        clientsCount: document.getConnectionsCount(),
+                        document,
+                        documentName,
+                        lastContext: context,
+                        lastTransactionOrigin: null,
+                    },
+                    true
+                )
+            } else if (message.type === 'checkpoint' && !connection.readOnly) {
+                const label = typeof message.label === 'string' ? message.label.trim().slice(0, 80) || null : null
+                await saveVersion(document, documentName, label ?? 'Checkpoint', context.user.id).catch((error) => {
+                    logger.error({ err: error, roomId: documentName }, 'checkpoint failed')
+                    broadcast(document, { type: 'version-error' })
+                })
+            } else if (message.type === 'members-changed') {
+                // Re-authenticate everyone so new roles (e.g. viewer = read-only) apply immediately.
+                const role = await store.getRole(documentName, context.user.id)
+                if (role === 'owner') hocuspocus.closeConnections(documentName)
+            }
         },
     })
 
@@ -160,6 +214,12 @@ export function createCollab({ verify, store, logger, allowedOrigins, debounceMs
         })
     }
 
+    /** The live doc of a room, if anyone has it open. */
+    function getDocument(roomId: string): Document | undefined {
+        const document = hocuspocus.documents.get(roomId)
+        return document && !document.isLoading ? document : undefined
+    }
+
     /** Close all sockets and wait (up to timeoutMs) for pending saves to finish. */
     async function shutdown(timeoutMs = 5000) {
         clearInterval(heartbeat)
@@ -172,5 +232,7 @@ export function createCollab({ verify, store, logger, allowedOrigins, debounceMs
         wss.close()
     }
 
-    return { hocuspocus, attach, shutdown }
+    return { hocuspocus, attach, getDocument, shutdown }
 }
+
+export type Collab = ReturnType<typeof createCollab>
