@@ -1,4 +1,4 @@
-/** Response of the server's POST /execute. */
+/** Response of the server's POST /execute and POST /tests. */
 export interface RunResult {
     stdout: string
     stderr: string
@@ -7,6 +7,20 @@ export interface RunResult {
     signal: string | null
     compile?: { stdout: string; stderr: string; code: number | null }
     durationMs: number
+    runId?: string | null
+    tests?: TestSummary
+}
+
+export interface CaseResult {
+    index: number
+    ok: boolean
+    error?: string
+}
+
+export interface TestSummary {
+    cases: CaseResult[]
+    passed: number
+    total: number
 }
 
 /** Server-side run timeout (server/src/execute.ts SANDBOX_LIMITS.run_timeout). */
@@ -30,4 +44,17 @@ export function formatRunStatus(r: RunResult): { text: string; ok: boolean } {
 
 export function hasNoOutput(r: RunResult): boolean {
     return !r.stdout && !r.stderr && !r.compile?.stderr && r.exitCode === 0
+}
+
+export function failed(r: RunResult): boolean {
+    return !formatRunStatus(r).ok || (!!r.tests && r.tests.passed < r.tests.total)
+}
+
+export function parseRunResult(json: string | undefined): RunResult | null {
+    if (!json) return null
+    try {
+        return JSON.parse(json) as RunResult
+    } catch {
+        return null
+    }
 }

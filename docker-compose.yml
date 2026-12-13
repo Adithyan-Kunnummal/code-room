@@ -1,0 +1,61 @@
+# Local stack: server + Piston. Supabase runs separately (`supabase start`).
+# `make dev` brings everything up; `make runtimes` installs the language packages once.
+name: coderoom
+
+services:
+  server:
+    build: ./server
+    env_file: ./server/.env
+    environment:
+      PISTON_URL: http://piston:2000
+      # Supabase CLI runs on the host
+      SUPABASE_URL: ${SUPABASE_URL:-http://host.docker.internal:54321}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - "3000:3000"
+    networks: [default, sandbox]
+    depends_on: [piston]
+    restart: unless-stopped
+
+  # The code runner. It sits only on the internal `sandbox` network: no internet
+  # egress and no published port; only the server can reach it.
+  piston:
+    image: ghcr.io/engineer-man/piston
+    privileged: true # Piston's isolate sandbox needs it
+    tmpfs:
+      - /piston/jobs:exec,uid=1000,gid=1000,mode=711
+    volumes:
+      - piston_packages:/piston/packages
+    environment:
+      PISTON_DISABLE_NETWORKING: "true"
+      PISTON_RUN_TIMEOUT: "3000"
+      PISTON_COMPILE_TIMEOUT: "10000"
+      PISTON_RUN_MEMORY_LIMIT: "134217728"
+      PISTON_COMPILE_MEMORY_LIMIT: "268435456"
+      PISTON_MAX_PROCESS_COUNT: "64"
+      PISTON_MAX_OPEN_FILES: "2048"
+      PISTON_MAX_FILE_SIZE: "10000000"
+      PISTON_OUTPUT_MAX_SIZE: "65536"
+      PISTON_MAX_CONCURRENT_JOBS: "8"
+    networks: [sandbox]
+    restart: unless-stopped
+
+  # One-off: the same image with internet access, used only to download runtimes
+  # into the shared volume (`make runtimes`).
+  piston-setup:
+    image: ghcr.io/engineer-man/piston
+    profiles: [setup]
+    privileged: true
+    volumes:
+      - piston_packages:/piston/packages
+    networks: [setup]
+
+networks:
+  sandbox:
+    internal: true
+  setup:
+    name: coderoom_setup
+
+volumes:
+  piston_packages:
