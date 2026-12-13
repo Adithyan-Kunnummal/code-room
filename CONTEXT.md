@@ -1,55 +1,69 @@
 # CodeRoom — Project Context
 
-CodeRoom is a real-time collaborative JavaScript code editor. Users create or join a room by ID or invite link, edit one shared file with live cursors, run it on a sandboxed executor (Piston), and chat with others in the room. SPEC.md Part A (fixes) is implemented; Part B (features) is not.
+CodeRoom is a real-time collaborative code editor. Users create a room (optionally from an interview template), share a readable link, and edit a multi-file project together. They run it in a Piston sandbox with a shared result, chat (optionally with an AI assistant), comment on lines, and browse version history. SPEC.md Part A is implemented, and Part B is implemented except for the items under "Not done".
 
 ## Stack
 
-- **client/**: React 19 + TypeScript, Vite 8, Tailwind CSS v4 (theme tokens in `src/style.css`), React Router 7, CodeMirror 6, Yjs + `y-codemirror.next`, `@hocuspocus/provider`, `react-resizable-panels`, Supabase JS (auth, RPCs, chat broadcast). Tests: Vitest (+ Testing Library, jsdom), Playwright e2e in `client/e2e`.
-- **server/**: Express 5 + TypeScript (`tsx` in dev, `tsc` build). Hosts the Hocuspocus Yjs sync server on `ws /collab` and the `POST /execute` proxy to Piston. zod, helmet, express-rate-limit, p-limit, pino. Tests: Vitest + supertest + a real Hocuspocus provider.
-- **supabase/**: migrations, seed and local config.
-- **CI**: `.github/workflows/ci.yml`.
+- **client/**: React 19 + TypeScript, Vite 8, Tailwind CSS v4 (theme tokens in `src/style.css`), React Router 7, CodeMirror 6 (lazy language packs, `@codemirror/merge`, `@codemirror/lint`), Yjs + `y-codemirror.next`, `@hocuspocus/provider`, `react-resizable-panels`, Supabase JS, fflate (zip), Prettier standalone (lazy), livekit-client (lazy). Tests: Vitest (jsdom for components), Playwright e2e in `client/e2e`.
+- **server/**: Express 5 + TypeScript. Hosts the Hocuspocus sync server on `ws /collab` and these HTTP routes: `/execute`, `/tests`, `/runtimes`, `/templates`, `/config`, `/ai` (Claude, streaming), `/huddle/token` (LiveKit) and `/admin/metrics`. Uses zod, helmet, express-rate-limit, p-limit and pino. Tests: Vitest + supertest + a real Hocuspocus provider, plus `test/abuse.test.ts` against a real Piston when `PISTON_URL` is set.
+- **supabase/**: migrations, seed (demo room `demo-room`) and config.
+- **Infra**: `docker-compose.yml` (server + Piston on an internal network), `Makefile` (`make dev`, `make runtimes`), `server/Dockerfile`, `server/fly.toml`, `client/vercel.json`, and CI in `.github/workflows/ci.yml`.
 
 ## Environment variables
 
-Client (`client/.env`, see `.env.example`): `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_API_URL`, `VITE_COLLAB_URL`.
+Client: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_API_URL`, `VITE_COLLAB_URL`.
 
-Server (`server/.env`, validated by `src/env.ts`): `PORT`, `PISTON_URL`, `CORS_ORIGINS`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `LOG_LEVEL`.
+Server (validated by `src/env.ts`):
+- Required: `SUPABASE_URL`, `SUPABASE_SECRET_KEY`.
+- Core: `PORT`, `PISTON_URL`, `CORS_ORIGINS`, `LOG_LEVEL`.
+- AI: `AI_ENABLED` and `AI_DAILY_TOKENS`, with `ANTHROPIC_API_KEY` or an `ant auth login` profile.
+- Huddles: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`.
+- Metrics: `ADMIN_TOKEN`.
 
-## Database (`supabase/migrations/20261212000000_rooms_and_members.sql`)
+## Database (`supabase/migrations`)
 
-- `rooms(room_id uuid, name, file_name, language, ydoc_state bytea, file_content, owner_id, created_at, updated_at)`
-- `room_members(room_id, user_id, role owner|editor|viewer, joined_at)`
-- RLS: members read rooms; owners/editors update; users read their own memberships.
-- RPCs: `create_room()` → uuid (owner membership), `join_room(text)` → boolean (editor membership; false for malformed or unknown ids).
+Tables:
+- `rooms`: adds `slug`, `locked` and `template_id`.
+- `room_members`: role `owner|editor|viewer`, `last_seen_at`.
+- `profiles`: display name, avatar, color and `prefs` (theme, font size, `custom_name`). Kept in sync from auth metadata by triggers.
+- `room_invites`, `chat_messages` (in the realtime publication), `runs`, `room_snapshots`, and `room_notes` (private to the author).
 
-## How it works
+Every table has RLS limiting it to room members.
 
-### Collaboration (`server/src/collab.ts`, `client/src/hooks/useCollabEditor.ts`)
-- Document name = room id. `onAuthenticate` verifies the Supabase access token and membership (viewers read-only); WebSocket upgrades are limited to `CORS_ORIGINS`.
-- `onLoadDocument` applies `rooms.ydoc_state`; legacy rooms with only `file_content` are migrated once. Every client gets state from the server, so there is no first-user election.
-- `onStoreDocument` (debounce 2 s, max 10 s, immediately when the last client leaves, and on shutdown) writes `ydoc_state`, `file_content` and `file_name`, then broadcasts `{type:'saved'}` or `{type:'save-error'}`. Clients send `{type:'save'}` for Ctrl+S / Save.
-- Shared types: `Y.Text('codemirror')` and `Y.Map('meta')` (`fileName`).
-- Awareness: `{ id, name, color, colorLight }`. The color comes from the user id. The footer dedupes by user id and shows the tab count.
-- Header shows connection status (Connecting / Connected / Reconnecting / Offline) and save state.
+RPCs:
+- `create_room(name, language, template)` returns `{room_id, slug}`.
+- `join_room(uuid or slug)` returns a uuid, or null when the room is unknown or locked.
+- `set_room_settings`, `set_member_role`, `remove_member`, `delete_room`, `create_invite`, `revoke_invites` and `accept_invite`.
 
-### Run (`server/src/execute.ts`, `client/src/hooks/useCodeRunner.ts`)
-- Bearer token required. Per-user limits of 10/min and 200/day, and at most 4 concurrent runs.
-- The language must be in the allowlist (currently only `javascript`) and the version must be installed in Piston (runtimes are cached for 10 min). Sandbox limits are set by the server.
-- Returns `{ stdout, stderr, output, exitCode, signal, compile?, durationMs }`. The Output panel shows stderr in red, a status line, "No output", and has a Clear button.
+## Yjs document (`server/src/roomDoc.ts` ↔ `client/src/lib/roomDoc.ts`)
 
-### Auth (`client/src/context/AuthContext.tsx`)
-- Guests sign in anonymously with a generated name ("Quiet Otter 42"). Google sign-in links the identity to the same user (`linkIdentity`), so the guest keeps their rooms. It falls back to `signInWithOAuth` if the identity belongs to another account. Errors show inline.
+- `files`: `Y.Map<fileId, Y.Map{name, text: Y.Text}>`.
+- `meta`: `language`, `entry` (the file Piston runs first) and `template`.
+- `run`: shared run state (`status`, `kind`, `by`, `result` JSON, `error`), written only by the server.
+- `comments`: `Y.Array` of line comments with Yjs relative-position anchors.
+- Rooms saved with the legacy `Y.Text('codemirror')` are migrated into `files` on load.
 
-### UI
-- `/` Home: join by id (UUID check), previous rooms, create room, toasts on error.
-- `/room/:id` Editor: calls `join_room` on mount, shows "Room not found" or "No access", a loading overlay until synced, resizable panels (stacked under 900 px), invite link copy, and a validated rename modal.
-- Unknown routes redirect to `/`.
-- Chat: Supabase broadcast channel `chat:<roomId>`, messages keyed by user id, not persisted.
+## Client structure
+
+- `hooks/useRoomDoc`: provider lifecycle, status, files, meta, run state, comments, peers (awareness `user` and `where` = file + line), save, checkpoint and members-changed messages.
+- `hooks/useCodeView`: one `EditorView` per active file, with compartments for language, theme, font size and read-only, plus comment gutter, syntax lint and keymaps.
+- `components/editor/Editor`: orchestrates the file tree, tabs, header, side panels, command palette, help overlay, settings and AI diff modal.
+  - Top tabs: Output, Runs, Problem.
+  - Bottom tabs: Chat, Comments, History, Members, Notes.
+- Routes:
+  - `/`: dashboard and landing page.
+  - `/room/:slugOrId`
+  - `/invite/:token`
+  - `/admin`: metrics.
 
 ## Not done / follow-ups
 
-- Part B features (multi-language, persisted chat, version history, AI, roles UI, ...).
-- Merging memberships when Google sign-in falls back to a different existing account (A-9 "offer to merge").
-- Hosted DB: reconcile with `supabase db pull` before pushing the migration. Regenerate `client/src/lib/database.types.ts` from the real schema.
-- The e2e suite has not run yet (it needs Docker + Supabase CLI); CI runs it on `main`.
-- Chat channels are public broadcast (anyone with a room id could listen); B-2 moves chat behind RLS.
+- Playback steps between stored snapshots. It does not have per-character author colors (Yjs `PermanentUserData`).
+- Lint shows syntax errors only, not ESLint rules.
+- AI inline ghost-text completions (marked optional in the spec) are not built.
+- No GIF in the README.
+- The e2e suite, the abuse tests and `make dev`/`make runtimes` have not been run locally (no Docker). CI runs them on `main`.
+- The Piston package versions in the `Makefile` `RUNTIMES` list are unverified.
+- Hosted DB: reconcile with `supabase db pull` before pushing. Regenerate `client/src/lib/database.types.ts` from the real schema.
+- The AI daily budget is in memory, so it resets on restart.
+- Merging memberships when Google sign-in falls back to another existing account (A-9).

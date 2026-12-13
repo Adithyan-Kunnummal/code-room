@@ -28,7 +28,7 @@ const EnvSchema = z.object({
     LIVEKIT_API_SECRET: z.string().optional(),
 
     // Bearer token for GET /admin/metrics. Unset disables the endpoint.
-    ADMIN_TOKEN: z.string().min(16).optional(),
+    ADMIN_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
 })
 
 export type Env = z.infer<typeof EnvSchema>

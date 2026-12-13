@@ -1,0 +1,31 @@
+# Express API + collab WebSocket on Fly.io: `fly launch --no-deploy`, set secrets, `fly deploy`.
+# Secrets: fly secrets set SUPABASE_URL=... SUPABASE_SECRET_KEY=... CORS_ORIGINS=https://<client> \
+#          PISTON_URL=http://<piston-app>.flycast:2000 [ANTHROPIC_API_KEY=... AI_ENABLED=true] [LIVEKIT_*] [ADMIN_TOKEN]
+# Run Piston as a separate Fly app with only a private (flycast) address; never give it a public IP.
+app = "coderoom-server"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "3000"
+  LOG_LEVEL = "info"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  # Collab sockets hold in-memory Yjs docs: keep one machine running.
+  auto_stop_machines = "off"
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
