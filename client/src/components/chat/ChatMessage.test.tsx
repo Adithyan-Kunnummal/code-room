@@ -14,7 +14,7 @@ afterEach(cleanup)
 
 function bubbleRow(own: boolean) {
     render(<ChatMessageItem message={message} isOwnMessage={own} showHeader />)
-    const bubble = screen.getByText('hello')
+    const bubble = screen.getByText('hello').closest<HTMLElement>('.rounded-xl')!
     return { bubble, column: bubble.parentElement!, row: bubble.parentElement!.parentElement! }
 }
 
