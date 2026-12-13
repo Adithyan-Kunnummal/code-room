@@ -1,62 +1,50 @@
-'use client'
-
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { supabase } from '../lib/supabase'
+import type { ChatMessage } from '../lib/chat'
 
 interface UseRealtimeChatProps {
   roomName: string
-  username: string
-}
-
-export interface ChatMessage {
-  id: string
-  content: string
-  user: {
-    name: string
-  }
-  createdAt: string
+  user: { id: string; name: string }
 }
 
 const EVENT_MESSAGE_TYPE = 'message'
 
-export function useRealtimeChat({ roomName, username }: UseRealtimeChatProps) {
+export function useRealtimeChat({ roomName, user }: UseRealtimeChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [channel, setChannel] = useState<ReturnType<typeof supabase.channel> | null>(null)
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
   const [isConnected, setIsConnected] = useState(false)
 
   useEffect(() => {
-    const newChannel = supabase.channel(roomName)
+    const channel = supabase.channel(`chat:${roomName}`)
 
-    newChannel
+    channel
       .on('broadcast', { event: EVENT_MESSAGE_TYPE }, (payload) => {
         setMessages((current) => [...current, payload.payload as ChatMessage])
       })
-      .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
-          setIsConnected(true)
-        } else {
-          setIsConnected(false)
-        }
+      .subscribe((status) => {
+        setIsConnected(status === 'SUBSCRIBED')
       })
 
-    setChannel(newChannel)
+    channelRef.current = channel
 
     return () => {
-      supabase.removeChannel(newChannel)
+      channelRef.current = null
+      supabase.removeChannel(channel)
     }
-  }, [roomName, username, supabase])
+  }, [roomName])
+
+  const { id: userId, name: userName } = user
 
   const sendMessage = useCallback(
     async (content: string) => {
+      const channel = channelRef.current
       if (!channel || !isConnected) return
 
       const message: ChatMessage = {
         id: crypto.randomUUID(),
         content,
-        user: {
-          name: username,
-        },
+        user: { id: userId, name: userName },
         createdAt: new Date().toISOString(),
       }
 
@@ -69,7 +57,7 @@ export function useRealtimeChat({ roomName, username }: UseRealtimeChatProps) {
         payload: message,
       })
     },
-    [channel, isConnected, username]
+    [isConnected, userId, userName]
   )
 
   return { messages, sendMessage, isConnected }

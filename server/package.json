@@ -2,30 +2,48 @@
   "name": "server",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
-    "start": "node dist/app.js",
-    "dev": "nodemon --exec tsx src/app.ts",
-    "watch": "tsc -w"
+    "start": "node dist/index.js",
+    "dev": "nodemon --exec tsx src/index.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@hocuspocus/server": "4.9.0",
     "@supabase/supabase-js": "^2.110.7",
     "axios": "^1.18.1",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "express-rate-limit": "8.7.5",
+    "helmet": "8.3.0",
+    "p-limit": "7.3.3",
+    "pino": "10.4.0",
+    "pino-http": "11.0.0",
+    "ws": "8.23.1",
+    "yjs": "13.6.33",
+    "zod": "4.6.7"
   },
   "devDependencies": {
+    "@hocuspocus/provider": "4.9.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^26.1.1",
+    "@types/supertest": "7.2.1",
+    "@types/ws": "8.18.2",
     "nodemon": "^3.1.14",
+    "supertest": "7.3.2",
     "tsx": "^4.23.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "@hocuspocus/common": "4.9.0"
   }
 }

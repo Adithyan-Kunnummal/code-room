@@ -1,39 +1,39 @@
 @import "tailwindcss";
 
-.cm-editor   {
+/* App palette. Use these tokens (bg-surface, text-muted, border-accent, ...) instead of hex literals. */
+@theme {
+  --color-canvas: #1e1e1e;
+  --color-panel: #2E392F;
+  --color-surface: #30312F;
+  --color-accent: #40513B;
+  --color-accent-hover: #4f6348;
+  --color-muted: #8A9B8C;
+  --color-danger: #f87171;
+  --color-success: #6eeb83;
+  --color-warning: #ffbc42;
+}
+
+.cm-editor {
   height: 100%;
 }
 
-.cm-scroller::-webkit-scrollbar {
+.cm-scroller::-webkit-scrollbar,
+.scroll-themed::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
-.cm-scroller::-webkit-scrollbar-track {
+.cm-scroller::-webkit-scrollbar-track,
+.scroll-themed::-webkit-scrollbar-track {
   background: #0b101a;
 }
 
-.cm-scroller::-webkit-scrollbar-thumb {
+.cm-scroller::-webkit-scrollbar-thumb,
+.scroll-themed::-webkit-scrollbar-thumb {
   background: #555;
 }
 
-.cm-scroller::-webkit-scrollbar-thumb:hover {
-  background: #777;
-}
-
-.chat::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-.chat::-webkit-scrollbar-track {
-  background: #0b101a;
-}
-
-.chat::-webkit-scrollbar-thumb {
-  background: #555;
-}
-
-.chat::-webkit-scrollbar-thumb:hover {
+.cm-scroller::-webkit-scrollbar-thumb:hover,
+.scroll-themed::-webkit-scrollbar-thumb:hover {
   background: #777;
 }
