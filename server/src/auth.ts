@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express'
 
 export interface AuthUser {
     id: string
+    name: string
 }
 
 /** Resolves a Supabase access token to a user, or null if it is invalid. */

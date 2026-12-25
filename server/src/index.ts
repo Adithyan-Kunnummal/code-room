@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { pino } from 'pino'
+import Anthropic from '@anthropic-ai/sdk'
 import { createApp } from './app.ts'
 import { createCollab } from './collab.ts'
 import { loadEnv } from './env.ts'
@@ -11,21 +12,33 @@ const logger = pino({ level: env.LOG_LEVEL })
 
 const supabase = createSupabase(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY)
 const verify = createSupabaseVerifier(supabase)
+const store = createSupabaseRoomStore(supabase)
 const piston = createPistonClient(env.PISTON_URL)
 
-const app = createApp({ verify, piston, logger, corsOrigins: env.CORS_ORIGINS })
-const collab = createCollab({
+const collab = createCollab({ verify, store, logger, allowedOrigins: env.CORS_ORIGINS })
+
+const livekit =
+    env.LIVEKIT_URL && env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET
+        ? { url: env.LIVEKIT_URL, apiKey: env.LIVEKIT_API_KEY, apiSecret: env.LIVEKIT_API_SECRET }
+        : null
+
+const app = createApp({
     verify,
-    store: createSupabaseRoomStore(supabase),
+    piston,
+    store,
+    getDocument: collab.getDocument,
     logger,
-    allowedOrigins: env.CORS_ORIGINS,
+    corsOrigins: env.CORS_ORIGINS,
+    ai: env.AI_ENABLED ? { client: new Anthropic(), dailyTokens: env.AI_DAILY_TOKENS } : null,
+    livekit,
+    adminToken: env.ADMIN_TOKEN,
 })
 
 const server = createServer(app)
 collab.attach(server)
 
 server.listen(env.PORT, () => {
-    logger.info({ port: env.PORT }, 'server listening')
+    logger.info({ port: env.PORT, ai: env.AI_ENABLED, huddle: !!livekit }, 'server listening')
 })
 
 let shuttingDown = false
